@@ -1,39 +1,63 @@
-# Hosting a static website on Amazon EC2
+# Deploying a static website on AWS
 
-I deployed a portfolio page on an Ubuntu EC2 instance in the AWS Mumbai region. I stored the HTML in S3, used the AWS CLI to download it to the server, and opened the page through the public IPv4 address.
+I hosted a portfolio page on an Ubuntu EC2 instance in the Mumbai region. I stored the website in Amazon S3, downloaded it to the server with the AWS CLI, and served it over HTTP using Apache.
 
-![S3 supplies the website file to EC2. An IAM role grants read access. A browser requests the local copy from Apache over HTTP.](architecture.png)
+## Architecture
 
-## How the deployment works
+![The EC2 instance uses an IAM role to read from S3. Apache serves the downloaded page to visitors.](architecture.png)
 
-1. I uploaded `index.html` to S3 and launched a `t3.micro` EC2 instance running Ubuntu 26.04.
-2. I attached an instance profile with the `EC2-SSM-ROLE` role. Its `AmazonS3ReadOnlyAccess` policy provided read access to S3.
-3. I restricted SSH to one IPv4 address and allowed public HTTP traffic on port 80.
-4. I installed Apache and the AWS CLI, then synced the website into the Apache document root.
+The browser connects to EC2. Apache serves the local copy of the page, so updating the file in S3 requires another sync before visitors see the change.
 
-## What I ran on EC2
+## Deployment walkthrough
 
-The commands below use a placeholder for the bucket name. Replace it with your own website bucket before running them on a fresh server.
+### 1. Store the website in S3
+
+I uploaded `index.html` to the root of the bucket.
+
+![S3 object list showing index.html](screenshots/01-S3bucket.png)
+
+### 2. Grant the server read access
+
+I attached `AmazonS3ReadOnlyAccess` to an existing EC2 role. This managed policy allows reads across buckets. A future improvement is to limit access to the website bucket.
+
+![IAM role with S3 read access and Systems Manager permissions](screenshots/02-IAM%20Role.png)
+
+### 3. Launch the web server
+
+I launched a `t3.micro` instance running Ubuntu 26.04 and attached the IAM role through an instance profile.
+
+![Running EC2 instance with the IAM role attached](screenshots/03-EC2%20Instance.png)
+
+### 4. Configure inbound traffic
+
+I allowed public HTTP traffic on port 80 and restricted SSH on port 22 to a single IPv4 address. The security group also allowed port 443. I tested the website over HTTP only.
+
+![Inbound rules for HTTP, HTTPS and restricted SSH](screenshots/04-Security%20Group.png)
+
+### 5. Check Apache
+
+After installing Apache, I ran `systemctl status apache2` and confirmed the service was **active (running)**.
+
+![Apache service status on Ubuntu](screenshots/05-Status-Server.png)
+
+### 6. Copy the page into the Apache document root
+
+My first sync failed with `[Errno 13] Permission denied`. The error named a temporary file under `/var/www/html/`. That pointed to a local write permission problem. I retried with `sudo` and the download succeeded without changing the IAM role.
 
 ```bash
-sudo apt update
-sudo apt install -y apache2 awscli
-systemctl status apache2 --no-pager
-sudo aws s3 sync s3://YOUR-WEBSITE-BUCKET/ /var/www/html/
+# Replace YOUR-BUCKET with the website bucket name.
+sudo aws s3 sync s3://YOUR-BUCKET/ /var/www/html/
 ```
 
-## Troubleshooting the download
+![Terminal showing the failed write and successful download after retrying with sudo](screenshots/06-EC2-S3%20sync.png)
 
-My first sync returned `[Errno 13] Permission denied`. The error named a file under `/var/www/html/`, which pointed me to the Linux destination directory. Running the same sync with `sudo` let the CLI write the file. I left the IAM permissions unchanged.
+### 7. Verify the deployment
 
-## What I verified
+I opened the EC2 public IPv4 address in a browser and confirmed that Apache served the portfolio page.
 
-- Apache reported `active (running)`.
-- The CLI reported a successful download of `index.html`.
-- The browser displayed the portfolio at the EC2 public address over HTTP.
+![Portfolio page served from EC2](screenshots/07-Live-Website.png)
 
-Apache serves the local file. When I update S3, I need to run the sync again to publish the change.
+## Next steps
 
-## Next improvements
+I plan to automate the deployment with Terraform, narrow the IAM permissions to this bucket and configure HTTPS.
 
-I plan to scope S3 read access to the website bucket, configure HTTPS, and use Terraform to reproduce the deployment. This repository documents a manual lab and has no public demo link.
